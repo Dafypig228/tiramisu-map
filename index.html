@@ -11,11 +11,65 @@
   <script src="vendor/katex/katex.min.js"></script>
   <script src="vendor/katex/contrib/auto-render.min.js"></script>
   <style>
-    :root { --tx:#2A1D16; --wh:#FFF9F0; --k:#4A2E1E; --mut:#6E5A4C; --crm:#F6E6D0; --yel:#EBC27A; --ok:#C9F2B5; --bad:#FFD3D3; --brd:#F7EBDA; --me:#3D6BE0; --settle:cubic-bezier(.22,.8,.3,1); }
+    :root { --tx:#2A1D16; --wh:#FFF9F0; --k:#4A2E1E; --mut:#6E5A4C; --crm:#F6E6D0; --yel:#EBC27A; --ok:#C9F2B5; --bad:#FFD3D3; --brd:#F7EBDA; --dark:#221712; --me:#3D6BE0; --settle:cubic-bezier(.22,.8,.3,1); }
     * { box-sizing: border-box; }
-    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; font-family:Fredoka, system-ui, sans-serif; color:var(--tx); background:var(--brd); user-select:none; -webkit-user-select:none; overscroll-behavior:none; }
+    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; font-family:Fredoka, system-ui, sans-serif; color:var(--tx); background:var(--dark); user-select:none; -webkit-user-select:none; overscroll-behavior:none; }
 
-    /* ---- common Tiramisu controls ---- */
+    /* ---- MAP SCREEN (Sidebar + Obsidian Graph + 4-Dir) ---- */
+    #mapScreen { position:fixed; inset:0; display:flex; width:100%; height:100%; }
+    .sidebar { width:268px; flex:none; background:var(--wh); border-right:2px solid var(--k); display:flex; flex-direction:column; z-index:20; transition:margin-left .18s ease; }
+    .sidebar.closed { margin-left:-268px; }
+    .sb-head { padding:10px; border-bottom:2px dashed #E5D1B8; display:flex; flex-direction:column; gap:7px; flex:none; }
+    .sb-row { display:flex; gap:6px; align-items:center; }
+    .sb-tree { flex:1; overflow-y:auto; padding:8px; display:flex; flex-direction:column; gap:2px; }
+    .t-folder { flex:none; font:600 13px Fredoka, sans-serif; padding:6px 8px; border-radius:9px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    .t-folder:hover { background:var(--crm); }
+    .t-folder.on { background:var(--yel); }
+    .t-item { flex:none; font:500 12.5px Fredoka, sans-serif; padding:5px 8px; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; }
+    .t-item span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .t-item:hover { background:var(--crm); }
+    .t-item.on { background:var(--k); color:var(--wh); }
+    .dot-ok { width:7px; height:7px; border-radius:50%; background:#4CA637; flex:none; }
+    .ink-tag { font:600 10px Fredoka, sans-serif; padding:1px 5px; border-radius:999px; background:#DCE7FF; color:var(--tx); border:1px solid var(--k); flex:none; }
+
+    .map-main { flex:1; position:relative; overflow:hidden; }
+    .top-pill { position:absolute; top:12px; left:12px; z-index:30; display:flex; align-items:center; gap:5px; padding:5px; background:var(--wh); border:2px solid var(--k); border-radius:16px; box-shadow:0 3px 0 var(--k); max-width:calc(100% - 24px); overflow-x:auto; }
+    .top-pill-r { position:absolute; top:12px; right:12px; z-index:30; display:flex; align-items:center; gap:5px; padding:5px; background:var(--wh); border:2px solid var(--k); border-radius:16px; box-shadow:0 3px 0 var(--k); }
+    .seg { height:32px; padding:0 11px; border:0; border-radius:10px; background:transparent; font:600 13px Fredoka, sans-serif; color:var(--tx); cursor:pointer; white-space:nowrap; }
+    .seg:hover { background:var(--crm); }
+    .seg.on { background:var(--k); color:var(--wh); }
+    .btn { height:32px; padding:0 10px; border:2px solid var(--k); border-radius:10px; background:var(--wh); color:var(--tx); font:600 12.5px Fredoka, sans-serif; cursor:pointer; white-space:nowrap; box-shadow:0 2px 0 var(--k); }
+    .btn:hover { background:var(--crm); }
+    .btn.yel { background:var(--yel); }
+    .btn.dark { background:var(--k); color:var(--wh); }
+    .btn:active { transform:translateY(1px); box-shadow:none; }
+
+    #graphView { position:absolute; inset:0; background-color:var(--dark); background-image:radial-gradient(rgba(235,194,122,.12) 1.2px, transparent 1.3px); background-size:26px 26px; touch-action:none; }
+    #gCanvas { width:100%; height:100%; display:block; }
+
+    #previewCard { position:absolute; right:16px; bottom:16px; width:256px; max-height:calc(100vh - 80px); background:var(--wh); border:2px solid var(--k); border-radius:18px; box-shadow:0 4px 0 var(--k); padding:10px; z-index:25; display:none; flex-direction:column; gap:8px; overflow:hidden; }
+    #previewCard.show { display:flex; }
+    .pv-thumb { width:100%; height:172px; border:1.8px solid var(--k); border-radius:11px; background:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; color:var(--mut); font:500 11.5px Fredoka, sans-serif; text-align:center; padding:6px; word-break:break-word; }
+    .pv-thumb img { width:100%; height:100%; object-fit:contain; display:block; }
+    .pv-title { font:600 14px/1.25 Fredoka, sans-serif; }
+    .pv-sub { font:500 11.5px Fredoka, sans-serif; color:var(--mut); }
+    .pv-btns { display:flex; gap:5px; flex-wrap:wrap; }
+
+    #dirView { position:absolute; inset:0; display:none; background-color:var(--brd); background-image:radial-gradient(#DFC5A8 1.3px, transparent 1.4px); background-size:26px 26px; }
+    #dirView.show { display:block; }
+    #dSvg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    .d-card { position:absolute; transform:translate(-50%,-50%); background:var(--wh); border:2px solid var(--k); border-radius:16px; box-shadow:0 3px 0 var(--k); padding:9px 13px; cursor:pointer; text-align:center; max-width:210px; }
+    .d-card:hover { background:var(--crm); }
+    .d-card.center { width:236px; max-width:236px; background:var(--wh); border-width:2.5px; padding:10px; cursor:default; }
+    .d-card.center:hover { background:var(--wh); }
+    .d-card.parent { background:var(--yel); font-weight:600; }
+    .d-card.child { background:var(--ok); font-size:12.5px; font-weight:500; }
+    .d-card.sib { background:var(--wh); font-size:12.5px; max-width:170px; }
+    .d-lbl { font:600 10px Fredoka, sans-serif; color:var(--mut); text-transform:uppercase; margin-bottom:2px; }
+    .d-thumb { width:100%; height:136px; border:1.5px solid var(--k); border-radius:10px; background:#fff; margin:6px 0; display:flex; align-items:center; justify-content:center; overflow:hidden; font-size:11.5px; color:var(--mut); padding:4px; word-break:break-word; }
+    .d-thumb img { width:100%; height:100%; object-fit:contain; display:block; }
+
+    /* ---- DESK SCREEN (Whiteboard + PDF) ---- */
     .bar { position:fixed; z-index:40; display:flex; align-items:center; gap:4px; min-height:50px; padding:4px; background:var(--wh); border:2px solid var(--k); border-radius:18px; box-shadow:0 3px 0 var(--k); max-width:calc(100vw - 24px); }
     .bar-tl { top:14px; left:14px; }
     .bar-tc { top:14px; left:50%; transform:translateX(-50%); }
@@ -35,68 +89,9 @@
     .tbtn.tool { flex-direction:column; gap:2px; width:56px; height:48px; padding:0; font:500 11.5px/1 Fredoka, sans-serif; }
     .tbtn.tool .kc { position:absolute; top:3px; right:4px; font:600 9.5px/1 Fredoka, sans-serif; color:var(--mut); }
     .tbtn.tool.active .kc { color:#E9C9AE; }
-    .inp, .sel { height:38px; border:2px solid var(--k); border-radius:12px; padding:0 11px; font:500 14px Fredoka, sans-serif; background:var(--wh); color:var(--tx); outline:none; }
-    .inp-sm { height:32px; width:54px; padding:0 6px; text-align:center; }
-    .logo { display:flex; align-items:center; gap:8px; padding:0 8px 0 6px; }
-    .logo-mark { width:26px; height:26px; border-radius:8px; border:2px solid var(--k); overflow:hidden; display:flex; flex-direction:column; transform:rotate(-6deg); box-shadow:0 2px 0 var(--k); flex:none; }
-    .logo-mark span:nth-child(1) { height:7px; background:#7A4B32; }
-    .logo-mark span:nth-child(2) { height:7px; background:#FFF4E0; border-top:2px solid var(--k); border-bottom:2px solid var(--k); }
-    .logo-mark span:nth-child(3) { flex:1; background:#E9B977; }
-    .logo-word { font:600 19px Fredoka, sans-serif; letter-spacing:-.01em; }
-    .mut { color:var(--mut); font-weight:500; }
-    .toast { position:fixed; bottom:80px; right:16px; background:var(--wh); color:var(--tx); border:2px solid var(--k); border-radius:14px; box-shadow:0 3px 0 var(--k); font:500 14px Fredoka, sans-serif; padding:9px 14px; z-index:200; display:none; }
-    .toast.show { display:block; }
+    .inp { flex:1; min-width:0; height:36px; border:2px solid var(--k); border-radius:10px; padding:0 10px; font:500 13.5px Fredoka, sans-serif; background:#fff; color:var(--tx); outline:none; }
+    .inp-sm { height:32px; width:54px; padding:0 6px; text-align:center; flex:none; }
 
-    /* ---- MAP VIEW ---- */
-    #mapView { position:fixed; inset:0; overflow:hidden; background-color:var(--brd); background-image:radial-gradient(#DFC5A8 1.3px,transparent 1.4px); background-size:28px 28px; cursor:grab; touch-action:none; }
-    #mapView.dragging { cursor:grabbing; }
-    #mapView.list-mode { overflow-y:auto; cursor:default; touch-action:pan-y; }
-    #mapWorld { position:absolute; left:0; top:0; transform-origin:0 0; }
-    #mapEdges { position:absolute; left:0; top:0; width:1px; height:1px; overflow:visible; pointer-events:none; }
-    .m-edge { fill:none; stroke:#B8997B; stroke-width:2.5; stroke-linecap:round; }
-    .m-edge.dim { opacity:.22; }
-    .m-node { position:absolute; min-width:200px; max-width:265px; background:var(--wh); border:2px solid var(--k); border-radius:16px; box-shadow:0 3px 0 var(--k); padding:9px 11px; cursor:pointer; transition:box-shadow .12s, opacity .15s; }
-    .m-node:hover { box-shadow:0 5px 0 var(--k); }
-    .m-node.root { background:var(--k); color:var(--wh); min-width:210px; text-align:center; border-radius:20px; }
-    .m-node.branch { background:var(--yel); font-weight:600; }
-    .m-node.sub { background:var(--crm); }
-    .m-node.ready { border-color:var(--k); }
-    .m-node.missing { background:#FFFDF9; border-style:dashed; }
-    .m-node.dim { opacity:.22; }
-    .m-node.hit { outline:3px solid var(--me); outline-offset:2px; }
-    .mn-top { display:flex; align-items:flex-start; gap:7px; }
-    .mn-st { width:20px; height:20px; border:2px solid var(--k); border-radius:50%; background:var(--wh); display:inline-flex; align-items:center; justify-content:center; font:600 11px Fredoka, sans-serif; flex:none; margin-top:1px; cursor:pointer; }
-    .mn-st.doing { background:var(--yel); }
-    .mn-st.done { background:var(--ok); }
-    .mn-title { font:600 13.5px/1.25 Fredoka, sans-serif; flex:1; word-break:break-word; }
-    .mn-meta { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; align-items:center; }
-    .pill { font:500 10.5px/1 Fredoka, sans-serif; padding:3px 7px; border-radius:999px; border:1.5px solid var(--k); background:var(--wh); color:var(--tx); }
-    .pill.ok { background:var(--ok); }
-    .pill.ink { background:#DCE7FF; }
-    .pill.warn { background:var(--bad); }
-    .pill.link { background:var(--crm); }
-    .mn-tabs { display:flex; gap:4px; margin-top:6px; }
-    .mn-tab { font:600 11px Fredoka, sans-serif; padding:2px 7px; border:1.5px solid var(--k); border-radius:8px; background:var(--wh); color:var(--tx); cursor:pointer; }
-    .mn-tab:hover { background:var(--crm); }
-    .mn-tab.has { background:var(--ok); }
-    .mn-fold { margin-left:auto; font:600 12px Fredoka, sans-serif; border:1.5px solid var(--k); border-radius:8px; background:var(--wh); color:var(--tx); padding:1px 6px; cursor:pointer; }
-
-    /* Compact List view (great on iPad / quick browse) */
-    #mapList { display:none; max-width:1100px; margin:84px auto 90px; padding:0 16px; grid-template-columns:repeat(auto-fill, minmax(310px, 1fr)); gap:14px; }
-    #mapView.list-mode #mapWorld { display:none; }
-    #mapView.list-mode #mapList { display:grid; }
-    .ml-col { background:var(--wh); border:2px solid var(--k); border-radius:20px; box-shadow:0 3px 0 var(--k); padding:12px; display:flex; flex-direction:column; gap:8px; }
-    .ml-col h3 { margin:0 0 2px; font:600 17px Fredoka, sans-serif; display:flex; justify-content:space-between; align-items:center; }
-    .ml-sub { font:600 12px Fredoka, sans-serif; color:var(--mut); margin-top:4px; text-transform:uppercase; letter-spacing:.03em; }
-    .ml-row { display:flex; align-items:center; gap:8px; padding:7px 9px; border:1.5px solid #E5D3BE; border-radius:12px; background:#FFFCF7; cursor:pointer; }
-    .ml-row:hover { border-color:var(--k); background:var(--crm); }
-
-    /* Drop overlay */
-    #dropOverlay { position:fixed; inset:0; z-index:300; display:none; align-items:center; justify-content:center; background:rgba(74,46,30,.32); }
-    #dropOverlay.show { display:flex; }
-    .drop-card { background:var(--wh); border:3px dashed var(--k); border-radius:26px; padding:34px 44px; text-align:center; box-shadow:0 6px 0 var(--k); font:600 22px Fredoka, sans-serif; }
-
-    /* ---- DESK VIEW ---- */
     #deskView { position:fixed; inset:0; display:none; }
     #deskView.show { display:block; }
     .board-stage { position:relative; width:100vw; height:100dvh; overflow:hidden; background-color:var(--brd); touch-action:none; }
@@ -118,50 +113,64 @@
     #selBar button { border:1.5px solid var(--k); background:var(--wh); color:var(--tx); font:600 12px Fredoka, sans-serif; padding:5px 9px; border-radius:9px; cursor:pointer; }
     #selBar button:hover { background:var(--crm); }
 
-    /* Modal for missing file / add node */
     .modal-back { position:fixed; inset:0; z-index:120; display:none; align-items:center; justify-content:center; background:rgba(42,29,22,.32); padding:16px; }
     .modal-back.show { display:flex; }
     .modal-card { width:min(460px, 100%); background:var(--wh); border:2px solid var(--k); border-radius:22px; box-shadow:0 5px 0 var(--k); padding:18px; display:flex; flex-direction:column; gap:12px; }
     .modal-card h3 { margin:0; font:600 19px Fredoka, sans-serif; }
+    #dropOverlay { position:fixed; inset:0; z-index:300; display:none; align-items:center; justify-content:center; background:rgba(74,46,30,.32); }
+    #dropOverlay.show { display:flex; }
+    .drop-card { background:var(--wh); border:3px dashed var(--k); border-radius:26px; padding:34px 44px; text-align:center; box-shadow:0 6px 0 var(--k); font:600 22px Fredoka, sans-serif; }
+    .toast { position:fixed; bottom:80px; right:16px; background:var(--wh); color:var(--tx); border:2px solid var(--k); border-radius:14px; box-shadow:0 3px 0 var(--k); font:500 14px Fredoka, sans-serif; padding:9px 14px; z-index:200; display:none; }
+    .toast.show { display:block; }
     .zen-active .hide-in-zen { display:none !important; }
     #exitZenBtn { display:none; position:fixed; top:14px; right:14px; z-index:60; }
     .zen-active #exitZenBtn { display:inline-flex; }
-    @media (max-width:1050px) { .bar-tc { top:72px; } .logo-word { display:none; } }
+    @media (max-width:1050px) { .bar-tc { top:72px; } }
   </style>
 </head>
 <body>
 
-<!-- ==================== MAP VIEW ==================== -->
+<!-- ==================== MAP SCREEN ==================== -->
 <div id="mapScreen">
-  <div class="bar bar-tl">
-    <div class="logo"><span class="logo-mark"><span></span><span></span><span></span></span><span class="logo-word">tiramisu map</span></div>
-    <span class="sep"></span>
-    <input id="mapSearch" class="inp" style="width:190px;height:36px;" placeholder="Search PDF, wave, topic…" />
-    <button class="tbtn bordered" id="mapViewToggle" title="Switch Mind Map / List">📋 List</button>
-    <button class="tbtn" id="mapFitBtn" title="Center map">⌖ Fit</button>
-  </div>
-
-  <div class="bar bar-tr">
-    <button class="tbtn primary" id="linkFolderBtn" title="Pick your Telegram Downloads folder once (Chrome desktop)">📂 Link Folder</button>
-    <button class="tbtn bordered" id="dropFilesBtn" title="Import PDFs into local browser storage (works on iPad too)">+ Drop PDFs</button>
-    <input type="file" id="filePickerInput" accept="application/pdf,.pdf,image/*" multiple hidden />
-    <span class="sep"></span>
-    <button class="tbtn bordered" id="addCustomNodeBtn" title="Add custom node to map">+ Node</button>
-    <button class="tbtn" id="exportBackupBtn" title="Export all saved ink & progress">💾 Backup</button>
-    <button class="tbtn" id="importBackupBtn" title="Restore backup JSON">↺</button>
-    <input type="file" id="importBackupInput" accept=".json" hidden />
-  </div>
-
-  <div id="mapView">
-    <div id="mapWorld">
-      <svg id="mapEdges"></svg>
-      <div id="mapNodes"></div>
+  <aside class="sidebar" id="sidebar">
+    <div class="sb-head">
+      <div class="sb-row"><input class="inp" id="sbSearch" placeholder="Filter files…" /></div>
+      <div class="sb-row">
+        <button class="btn yel" id="linkDirBtn" style="flex:1">📂 Link Folder</button>
+        <button class="btn" id="dropBtn">+ Drop PDFs</button>
+        <input type="file" id="fileIn" accept="application/pdf,.pdf,image/*" multiple hidden />
+      </div>
     </div>
-    <div id="mapList"></div>
-  </div>
+    <div class="sb-tree" id="sbTree"></div>
+  </aside>
+
+  <main class="map-main">
+    <div class="top-pill">
+      <button class="seg" id="toggleSbBtn" title="Show/hide file list">☰</button>
+      <button class="seg on" id="modeGraphBtn">Obsidian Graph</button>
+      <button class="seg" id="modeDirBtn">4-Dir Map</button>
+    </div>
+
+    <div class="top-pill-r">
+      <button class="seg" id="addCustomNodeBtn">+ Node</button>
+      <button class="seg" id="exportBackupBtn" title="Export saved ink & progress">💾 Backup</button>
+      <button class="seg" id="importBackupBtn" title="Restore backup JSON">↺</button>
+      <input type="file" id="importBackupInput" accept=".json" hidden />
+    </div>
+
+    <div id="graphView"><canvas id="gCanvas"></canvas></div>
+    <div id="dirView"><svg id="dSvg"></svg><div id="dNodes"></div></div>
+
+    <div id="previewCard">
+      <div class="pv-thumb" id="pvThumb">Link folder or drop PDFs for Page 1 preview</div>
+      <div class="pv-title" id="pvTitle"></div>
+      <div class="pv-sub" id="pvSub"></div>
+      <div class="pv-btns" id="pvBtns"></div>
+    </div>
+  </main>
 </div>
 
-<!-- ==================== DESK VIEW ==================== -->
+<!-- ==================== DESK SCREEN ==================== -->
 <div id="deskView">
   <div class="board-stage grid-dot" id="boardStage">
     <canvas id="boardCanvas"></canvas>
@@ -170,12 +179,12 @@
   <div class="bar bar-tl hide-in-zen">
     <button class="tbtn bordered" id="backToMapBtn">← Map</button>
     <span class="sep"></span>
-    <span id="deskTitle" style="font:600 14px Fredoka,sans-serif;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;"></span>
+    <span id="deskTitle" style="font:600 14px Fredoka,sans-serif;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;"></span>
     <div id="deskFileTabs" style="display:flex;gap:4px;"></div>
   </div>
 
   <div class="bar bar-tc hide-in-zen" id="layoutBar">
-    <button class="tbtn active" data-layout="single" title="One page at a time (best on iPad)">1 Page</button>
+    <button class="tbtn active" data-layout="single" title="One page at a time">1 Page</button>
     <button class="tbtn" data-layout="1">1 Col</button>
     <button class="tbtn" data-layout="2">2 Col</button>
     <button class="tbtn" data-layout="3">3 Col</button>
@@ -184,7 +193,7 @@
     <span class="sep"></span>
     <div id="pagePager" style="display:flex;align-items:center;gap:3px;">
       <button class="tbtn ib" id="prevPageBtn" title="Previous page">‹</button>
-      <span id="pageLabel" style="font:600 13px Fredoka,sans-serif;min-width:56px;text-align:center;">1 / 1</span>
+      <span id="pageLabel" style="font:600 13px Fredoka,sans-serif;min-width:54px;text-align:center;">1 / 1</span>
       <button class="tbtn ib" id="nextPageBtn" title="Next page">›</button>
       <span class="sep"></span>
     </div>
@@ -230,7 +239,6 @@
   </div>
 </div>
 
-<!-- Text tool editor -->
 <textarea id="textEditorBox" rows="1" wrap="off" spellcheck="false" placeholder="Type…"></textarea>
 <div class="sym-bar" id="symBar">
   <button class="sym-btn" data-sym="π">π</button><button class="sym-btn" data-sym="√">√</button><button class="sym-btn" data-sym="²">²</button><button class="sym-btn" data-sym="³">³</button>
@@ -239,10 +247,7 @@
 </div>
 <div id="selBar"><button id="selDup">⧉ Duplicate</button><button id="selDel">🗑 Delete</button></div>
 
-<!-- Missing file / Custom node modal -->
-<div class="modal-back" id="modalBack">
-  <div class="modal-card" id="modalCard"></div>
-</div>
+<div class="modal-back" id="modalBack"><div class="modal-card" id="modalCard"></div></div>
 <div id="dropOverlay"><div class="drop-card">Drop PDFs or Images to store locally &amp; match to the Map</div></div>
 <div class="toast" id="toast"></div>
 
