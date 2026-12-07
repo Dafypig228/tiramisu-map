@@ -1,0 +1,22 @@
+config.js
+
+# Public site: never commit his own files (GitHub Pages serves everything in the repo)
+/*.pdf
+/*.jpg
+/*.jpeg
+/*.png
+*.bak-*
+_backup_*/
+_to_delete/
+Claude outputs/
+
+# Benchmark data contains text from his test files: local only
+tools/bench/*.json
+
+# local agent / editor config, not part of the site
+.claude/
+
+# Python bytecode from local tools
+tools/__pycache__/
+
+*.pdf
