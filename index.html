@@ -15,7 +15,7 @@
     * { box-sizing: border-box; }
     html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; font-family:Fredoka, system-ui, sans-serif; color:var(--tx); background:var(--dark); user-select:none; -webkit-user-select:none; overscroll-behavior:none; }
 
-    /* ---- MAP SCREEN (Sidebar + Obsidian Graph + 4-Dir) ---- */
+    /* ---- MAP SCREEN ---- */
     #mapScreen { position:fixed; inset:0; display:flex; width:100%; height:100%; }
     .sidebar { width:268px; flex:none; background:var(--wh); border-right:2px solid var(--k); display:flex; flex-direction:column; z-index:20; transition:margin-left .18s ease; }
     .sidebar.closed { margin-left:-268px; }
@@ -69,7 +69,7 @@
     .d-thumb { width:100%; height:136px; border:1.5px solid var(--k); border-radius:10px; background:#fff; margin:6px 0; display:flex; align-items:center; justify-content:center; overflow:hidden; font-size:11.5px; color:var(--mut); padding:4px; word-break:break-word; }
     .d-thumb img { width:100%; height:100%; object-fit:contain; display:block; }
 
-    /* ---- DESK SCREEN (Whiteboard + PDF) ---- */
+    /* ---- DESK SCREEN ---- */
     .bar { position:fixed; z-index:40; display:flex; align-items:center; gap:4px; min-height:50px; padding:4px; background:var(--wh); border:2px solid var(--k); border-radius:18px; box-shadow:0 3px 0 var(--k); max-width:calc(100vw - 24px); }
     .bar-tl { top:14px; left:14px; }
     .bar-tc { top:14px; left:50%; transform:translateX(-50%); }
@@ -79,8 +79,8 @@
     .bar-tray { bottom:76px; left:50%; transform:translateX(-50%); display:none; }
     .bar-tray.show { display:flex; }
     .sep { width:2px; height:24px; border-radius:2px; background:#EAD8C6; margin:0 3px; flex:none; }
-    .tbtn { height:40px; min-width:38px; padding:0 11px; border:2px solid transparent; border-radius:12px; background:transparent; color:var(--tx); font:500 14px Fredoka, sans-serif; gap:6px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; white-space:nowrap; position:relative; transition:transform .16s var(--settle), background-color .12s; }
-    .tbtn.ib { width:40px; padding:0; }
+    .tbtn { height:40px; min-width:36px; padding:0 10px; border:2px solid transparent; border-radius:12px; background:transparent; color:var(--tx); font:500 14px Fredoka, sans-serif; gap:5px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; white-space:nowrap; position:relative; transition:transform .16s var(--settle), background-color .12s; }
+    .tbtn.ib { width:38px; padding:0; }
     .tbtn:hover { background:var(--crm); }
     .tbtn.active { background:var(--k); color:var(--wh); transform:translateY(1px); }
     .tbtn.bordered { border-color:var(--k); box-shadow:0 2px 0 var(--k); background:var(--wh); }
@@ -90,7 +90,7 @@
     .tbtn.tool .kc { position:absolute; top:3px; right:4px; font:600 9.5px/1 Fredoka, sans-serif; color:var(--mut); }
     .tbtn.tool.active .kc { color:#E9C9AE; }
     .inp { flex:1; min-width:0; height:36px; border:2px solid var(--k); border-radius:10px; padding:0 10px; font:500 13.5px Fredoka, sans-serif; background:#fff; color:var(--tx); outline:none; }
-    .inp-sm { height:32px; width:54px; padding:0 6px; text-align:center; flex:none; }
+    .inp-sm { height:32px; width:44px; padding:0 4px; text-align:center; flex:none; }
 
     #deskView { position:fixed; inset:0; display:none; }
     #deskView.show { display:block; }
@@ -125,7 +125,7 @@
     .zen-active .hide-in-zen { display:none !important; }
     #exitZenBtn { display:none; position:fixed; top:14px; right:14px; z-index:60; }
     .zen-active #exitZenBtn { display:inline-flex; }
-    @media (max-width:1050px) { .bar-tc { top:72px; } }
+    @media (max-width:1180px) { .bar-tc { top:72px; } }
   </style>
 </head>
 <body>
@@ -179,34 +179,33 @@
   <div class="bar bar-tl hide-in-zen">
     <button class="tbtn bordered" id="backToMapBtn">← Map</button>
     <span class="sep"></span>
-    <span id="deskTitle" style="font:600 14px Fredoka,sans-serif;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;"></span>
+    <span id="deskTitle" style="font:600 14px Fredoka,sans-serif;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;"></span>
     <div id="deskFileTabs" style="display:flex;gap:4px;"></div>
   </div>
 
   <div class="bar bar-tc hide-in-zen" id="layoutBar">
-    <button class="tbtn active" data-layout="single" title="One page at a time">1 Page</button>
-    <button class="tbtn" data-layout="1">1 Col</button>
-    <button class="tbtn" data-layout="2">2 Col</button>
-    <button class="tbtn" data-layout="3">3 Col</button>
-    <button class="tbtn" data-layout="4">4 Col</button>
-    <input type="number" id="customColsInput" class="inp inp-sm" min="1" max="8" value="3" title="Custom columns (1–8)" />
+    <button class="tbtn active" data-grid="1x1" title="1 page per screen">1×1</button>
+    <button class="tbtn" data-grid="2x2" title="2 wide × 2 tall (4 pages)">2×2</button>
+    <button class="tbtn" data-grid="3x3" title="3 wide × 3 tall (9 pages)">3×3</button>
+    <button class="tbtn" data-grid="3x4" title="3 wide × 4 tall (12 pages)">3×4</button>
+    <input type="number" id="colsInput" class="inp inp-sm" min="1" max="8" value="1" title="Pages wide (columns)" />
+    <span style="font:600 13px Fredoka,sans-serif;color:var(--mut);">×</span>
+    <input type="number" id="rowsInput" class="inp inp-sm" min="1" max="8" value="1" title="Pages tall (rows)" />
     <span class="sep"></span>
-    <div id="pagePager" style="display:flex;align-items:center;gap:3px;">
-      <button class="tbtn ib" id="prevPageBtn" title="Previous page">‹</button>
-      <span id="pageLabel" style="font:600 13px Fredoka,sans-serif;min-width:54px;text-align:center;">1 / 1</span>
-      <button class="tbtn ib" id="nextPageBtn" title="Next page">›</button>
-      <span class="sep"></span>
-    </div>
-    <button class="tbtn" id="arrangePagesBtn" title="Drag individual pages anywhere on the desk">✋ Arrange</button>
-    <button class="tbtn" id="resetArrangeBtn" title="Snap pages back to grid" style="display:none;">↺ Grid</button>
-    <button class="tbtn" id="fitPageBtn" title="Fit page / grid to view">Fit</button>
+    <button class="tbtn ib" id="prevPageBtn" title="Previous pages">‹</button>
+    <span id="pageLabel" style="font:600 13px Fredoka,sans-serif;min-width:64px;text-align:center;">1 / 1</span>
+    <button class="tbtn ib" id="nextPageBtn" title="Next pages">›</button>
+    <span class="sep"></span>
+    <button class="tbtn" id="arrangePagesBtn" title="Drag pages in this view">✋ Arrange</button>
+    <button class="tbtn" id="resetArrangeBtn" title="Reset page positions" style="display:none;">↺</button>
+    <button class="tbtn" id="fitPageBtn" title="Fit to view">Fit</button>
   </div>
 
   <div class="bar bar-tr hide-in-zen">
     <button class="tbtn" id="nodeStatusBtn" title="Cycle progress status">○ To do</button>
     <button class="tbtn" id="gridBtn" title="Cycle background">Grid</button>
     <button class="tbtn" id="zenBtn" title="Zen mode (Z)">Zen</button>
-    <button class="tbtn" id="clearPageInkBtn" title="Clear ink on current page">Clear</button>
+    <button class="tbtn" id="clearPageInkBtn" title="Clear ink in current view">Clear</button>
   </div>
   <button class="tbtn bordered" id="exitZenBtn">✕ Exit Zen</button>
 

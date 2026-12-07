@@ -32,7 +32,8 @@ async function importScriptSafe(relPath) {
   } catch {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${relPath}`);
-    const blobUrl = URL.createObjectURL(new Blob([await res.text()], { type: 'text/javascript' }));
+    const txt = await res.text();
+    const blobUrl = URL.createObjectURL(new Blob([txt], { type: 'text/javascript' }));
     return await import(blobUrl);
   }
 }
@@ -139,7 +140,7 @@ function getThumb(filename) {
 /* ==================== MAP STATE & TREE ==================== */
 const STATE_KEY = 'tiramisu_map_state_v1';
 let mapState = (() => { try { return JSON.parse(localStorage.getItem(STATE_KEY) || '{}'); } catch { return {}; } })();
-['status', 'inkCounts', 'fileMeta'].forEach((k) => { if (!mapState[k]) mapState[k] = {}; });
+['status', 'inkCounts', 'inkPages', 'fileMeta'].forEach((k) => { if (!mapState[k]) mapState[k] = {}; });
 if (!Array.isArray(mapState.customNodes)) mapState.customNodes = [];
 const saveMapState = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(mapState)); } catch {} };
 
@@ -153,7 +154,7 @@ function currentTree() {
 
 const parentOf = new Map();
 const collapsedSb = new Set(['math-base', 'math-theory', 'math-practice', 'leaks-2026', 'past-papers', 'mock-1-7', 'mock-8-14']);
-let mapMode = 'graph'; // 'graph' | 'dir'
+let mapMode = 'graph';
 let focusedNode = MAP_TREE.children[4];
 let sbQuery = '';
 const matches = (n) => !sbQuery || (n.title + ' ' + (n.file || '') + ' ' + (n.files || []).map((f) => f.file).join(' ')).toLowerCase().includes(sbQuery);
@@ -449,7 +450,7 @@ function updateNearestBloomAndPhysics() {
 }
 
 function drawGraph() {
-  if (mapScreen.style.display !== 'none' && mapMode === 'graph') {
+  if ($('mapScreen').style.display !== 'none' && mapMode === 'graph') {
     const W = gCanvas.clientWidth, H = gCanvas.clientHeight, dpr = devicePixelRatio || 1;
     if (!camInit && W > 0) { gCam.x = W / 2; gCam.y = H / 2; camInit = true; }
     if (gCanvas.width !== W * dpr || gCanvas.height !== H * dpr) { gCanvas.width = W * dpr; gCanvas.height = H * dpr; }
@@ -529,7 +530,7 @@ gCanvas.addEventListener('pointerup', () => {
       pinnedHub = pinnedHub === dragNode ? null : dragNode;
       focusedNode = node; renderSidebar();
     } else if (lastPreviewId === node.id) {
-      openNode(node, 0); // second click on leaf opens it
+      openNode(node, 0);
     } else {
       focusedNode = node; showPreview(node, true); renderSidebar();
     }
@@ -710,18 +711,27 @@ $('importBackupInput').onchange = (e) => {
   r.readAsText(f); e.target.value = '';
 };
 
-/* ==================== DESK: PDF + WHITEBOARD ==================== */
+/* ==================== DESK: PAGINATED W×H SPREADS + WHITEBOARD ==================== */
 let activeNode = null, activeFileKey = null, pdfDoc = null, imgDoc = null, pagesMeta = [];
-let layoutMode = 'single', curPage = 1, arrangeMode = false;
+let cols = 1, rows = 1, curPage = 1, arrangeMode = false;
 
 const deskView = $('deskView'), boardStage = $('boardStage'), boardCanvas = $('boardCanvas'), ctx = boardCanvas.getContext('2d');
 let tool = 'pen', inkColor = settings.colors[0] || '#2A1D16', inkWidth = 3.5;
 let selectedId = null, multiSel = [], spaceHeld = false, pState = null;
 
 openBoard(() => ({ kind: 'card', id: activeFileKey, room: 'LOCAL' }));
-bindUndo({ isDrawing: () => !!pState, afterChange: () => { clearSel(); markDirtyPages(); renderBoard(); saveActiveInk(); } });
+bindUndo({ isDrawing: () => !!pState, afterChange: () => { clearSel(); markSpreadDirty(); renderBoard(); saveSpreadInk(); } });
 
-function getMeta(key) { return mapState.fileMeta[key] || (mapState.fileMeta[key] = { layout: 'single', page: 1, customPos: {} }); }
+function getMeta(key) {
+  const m = mapState.fileMeta[key] || (mapState.fileMeta[key] = { cols: 1, rows: 1, page: 1, customPos: {} });
+  if (!m.cols) m.cols = 1;
+  if (!m.rows) m.rows = 1;
+  if (!m.customPos) m.customPos = {};
+  return m;
+}
+const spreadSize = () => Math.max(1, cols * rows);
+const spreadEnd = () => Math.min(pagesMeta.length, curPage + spreadSize() - 1);
+const snapStartPage = (p) => Math.floor(Math.max(0, p - 1) / spreadSize()) * spreadSize() + 1;
 
 async function openNode(node, tabIdx = 0) {
   if (!node.file && !node.files && node.url) { window.open(node.url, '_blank', 'noopener'); return; }
@@ -732,12 +742,13 @@ async function openNode(node, tabIdx = 0) {
   const file = await getLocalFile(entry.file);
   if (!file) { showMissingFileModal(node, entry, tabIdx); return; }
 
-  if (activeFileKey) await saveActiveInk();
+  if (activeFileKey) await saveSpreadInk();
   activeNode = node; activeFileKey = fileKeyOf(entry.file);
   if (!mapState.status[node.id] || mapState.status[node.id] === 'todo') { mapState.status[node.id] = 'doing'; saveMapState(); }
 
   const meta = getMeta(activeFileKey);
-  layoutMode = meta.layout || 'single'; curPage = meta.page || 1; arrangeMode = false;
+  cols = meta.cols; rows = meta.rows; curPage = meta.page || 1;
+  arrangeMode = false;
   $('arrangePagesBtn').classList.remove('active');
   $('deskTitle').textContent = node.title;
   renderDeskTabs(files, tabIdx);
@@ -789,34 +800,43 @@ async function loadDocumentIntoDesk(file) {
     try { p1.cleanup(); } catch {}
     for (let n = 1; n <= pdfDoc.numPages; n++) pagesMeta.push({ num: n, w: 780, h: baseH, x: 0, y: 0, canvas: null, rendering: false });
   }
-  curPage = Math.max(1, Math.min(pagesMeta.length, curPage));
-  computePagePositions();
-  await loadAllInkForActiveFile();
+  curPage = Math.max(1, Math.min(pagesMeta.length, snapStartPage(curPage)));
+  computeSpreadPositions();
+  await loadSpreadInk();
   syncLayoutUI();
 }
 
-function computePagePositions() {
+function computeSpreadPositions() {
   const meta = getMeta(activeFileKey), gap = 38;
-  if (layoutMode === 'single') { pagesMeta.forEach((p) => { p.x = -p.w / 2; p.y = -p.h / 2; }); return; }
-  const cols = Math.max(1, Math.min(8, parseInt(layoutMode, 10) || 1)), rowW = cols * 780 + (cols - 1) * gap;
-  pagesMeta.forEach((p, i) => {
+  const end = spreadEnd();
+  const count = end - curPage + 1;
+  const usedCols = Math.min(cols, count);
+  const usedRows = Math.ceil(count / cols);
+  const baseH = pagesMeta[0] ? pagesMeta[0].h : 1000;
+  const totalW = usedCols * 780 + (usedCols - 1) * gap;
+  const totalH = usedRows * baseH + (usedRows - 1) * gap;
+
+  for (let i = 0; i < count; i++) {
+    const p = pagesMeta[curPage - 1 + i];
     const cust = meta.customPos && meta.customPos[p.num];
-    if (cust) { p.x = cust.x; p.y = cust.y; return; }
-    p.x = -rowW / 2 + (i % cols) * (p.w + gap); p.y = Math.floor(i / cols) * (p.h + gap);
-  });
+    if (cust) { p.x = cust.x; p.y = cust.y; continue; }
+    p.x = -totalW / 2 + (i % cols) * (p.w + gap);
+    p.y = -totalH / 2 + Math.floor(i / cols) * (p.h + gap);
+  }
 }
 
 function syncLayoutUI() {
-  document.querySelectorAll('#layoutBar [data-layout]').forEach((b) => b.classList.toggle('active', b.dataset.layout === layoutMode));
-  if (!['single', '1', '2', '3', '4'].includes(layoutMode)) $('customColsInput').value = layoutMode;
-  const single = layoutMode === 'single';
-  $('pagePager').style.display = single ? 'flex' : 'none';
-  $('arrangePagesBtn').style.display = single ? 'none' : '';
-  $('resetArrangeBtn').style.display = !single && Object.keys(getMeta(activeFileKey).customPos || {}).length > 0 ? '' : 'none';
-  $('pageLabel').textContent = `${curPage} / ${pagesMeta.length}`;
+  const key = `${cols}x${rows}`;
+  document.querySelectorAll('#layoutBar [data-grid]').forEach((b) => b.classList.toggle('active', b.dataset.grid === key));
+  $('colsInput').value = cols; $('rowsInput').value = rows;
+  const end = spreadEnd();
+  $('pageLabel').textContent = curPage === end ? `${curPage} / ${pagesMeta.length}` : `${curPage}–${end} / ${pagesMeta.length}`;
+  $('prevPageBtn').disabled = curPage <= 1;
+  $('nextPageBtn').disabled = end >= pagesMeta.length;
+  $('resetArrangeBtn').style.display = Object.keys(getMeta(activeFileKey).customPos || {}).length > 0 ? '' : 'none';
 }
 
-/* ==================== PAGE-NORMALIZED INK ==================== */
+/* ==================== PAGE-NORMALIZED INK (ONLY ACTIVE SPREAD IN MEMORY) ==================== */
 function toNorm(o, p) {
   const c = JSON.parse(JSON.stringify(o)), k = p.w;
   if (c.points) c.points = c.points.map((pt) => ({ x: (pt.x - p.x) / k, y: (pt.y - p.y) / k }));
@@ -838,12 +858,15 @@ function fromNorm(c, p) {
   if (Number.isFinite(o.fontSize)) o.fontSize *= k;
   return o;
 }
+
+const activeSpreadPages = () => pagesMeta.slice(curPage - 1, spreadEnd());
 function assignPage(o) {
-  if (layoutMode === 'single') return curPage;
+  const vis = activeSpreadPages();
+  if (vis.length <= 1) return curPage;
   let b; try { b = getBounds(o); } catch { return curPage; }
   const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-  let best = pagesMeta[0], bestD = Infinity;
-  for (const p of pagesMeta) {
+  let best = vis[0], bestD = Infinity;
+  for (const p of vis) {
     const dx = Math.max(p.x - cx, 0, cx - (p.x + p.w)), dy = Math.max(p.y - cy, 0, cy - (p.y + p.h));
     if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = p; }
   }
@@ -851,73 +874,108 @@ function assignPage(o) {
 }
 
 const dirtyPages = new Set();
-const markDirtyPages = () => pagesMeta.forEach((p) => dirtyPages.add(p.num));
+const markSpreadDirty = () => activeSpreadPages().forEach((p) => dirtyPages.add(p.num));
 
-async function loadAllInkForActiveFile() {
-  const next = []; let inkedPages = 0;
-  for (const p of pagesMeta) {
+async function loadSpreadInk() {
+  const next = [];
+  const inkedSet = new Set(mapState.inkPages[activeFileKey] || []);
+  for (const p of activeSpreadPages()) {
     const saved = await idbGet(`pdfink_${activeFileKey}_p${p.num}`);
-    if (Array.isArray(saved) && saved.length) { inkedPages++; saved.forEach((it) => next.push(fromNorm(it, p))); }
+    if (Array.isArray(saved) && saved.length) {
+      inkedSet.add(p.num);
+      saved.forEach((it) => next.push(fromNorm(it, p)));
+    } else {
+      inkedSet.delete(p.num);
+    }
   }
-  mapState.inkCounts[activeFileKey] = inkedPages; saveMapState(); setObjects(next); dirtyPages.clear();
+  mapState.inkPages[activeFileKey] = [...inkedSet];
+  mapState.inkCounts[activeFileKey] = inkedSet.size;
+  saveMapState();
+  setObjects(next);
+  dirtyPages.clear();
 }
 
-async function saveActiveInk() {
+async function saveSpreadInk() {
   if (!activeFileKey || !pagesMeta.length) return;
-  const byPage = new Map(); pagesMeta.forEach((p) => byPage.set(p.num, []));
+  const vis = activeSpreadPages();
+  const byPage = new Map(); vis.forEach((p) => byPage.set(p.num, []));
   for (const o of objects) {
-    const pn = o.page || assignPage(o); o.page = pn;
-    if (pagesMeta[pn - 1]) byPage.get(pn).push(toNorm(o, pagesMeta[pn - 1]));
+    const pn = o.page && byPage.has(o.page) ? o.page : assignPage(o);
+    o.page = pn;
+    if (byPage.has(pn)) byPage.get(pn).push(toNorm(o, pagesMeta[pn - 1]));
   }
-  let inked = 0;
-  for (const p of pagesMeta) {
+  const inkedSet = new Set(mapState.inkPages[activeFileKey] || []);
+  for (const p of vis) {
     const arr = byPage.get(p.num) || [];
-    if (arr.length) inked++;
+    if (arr.length) inkedSet.add(p.num); else inkedSet.delete(p.num);
     if (dirtyPages.has(p.num) || arr.length) await idbSet(`pdfink_${activeFileKey}_p${p.num}`, arr);
   }
-  dirtyPages.clear(); mapState.inkCounts[activeFileKey] = inked; saveMapState();
+  dirtyPages.clear();
+  mapState.inkPages[activeFileKey] = [...inkedSet];
+  mapState.inkCounts[activeFileKey] = inkedSet.size;
+  saveMapState();
 }
 
-async function setLayoutMode(nextMode) {
-  await saveActiveInk();
-  const norms = objects.map((o) => { const p = pagesMeta[(o.page || assignPage(o)) - 1] || pagesMeta[0]; return { page: p.num, norm: toNorm(o, p) }; });
-  layoutMode = String(nextMode); getMeta(activeFileKey).layout = layoutMode; saveMapState();
-  computePagePositions(); setObjects(norms.map(({ page, norm: n }) => fromNorm(n, pagesMeta[page - 1])));
-  closeUndo(); syncLayoutUI(); fitCurrentView();
+async function setGridSize(nextCols, nextRows) {
+  await saveSpreadInk();
+  cols = Math.max(1, Math.min(8, parseInt(nextCols, 10) || 1));
+  rows = Math.max(1, Math.min(8, parseInt(nextRows, 10) || 1));
+  const meta = getMeta(activeFileKey);
+  meta.cols = cols; meta.rows = rows;
+  curPage = snapStartPage(curPage);
+  meta.page = curPage;
+  saveMapState();
+  computeSpreadPositions();
+  await loadSpreadInk();
+  closeUndo();
+  syncLayoutUI();
+  fitCurrentView();
 }
-$('layoutBar').querySelectorAll('[data-layout]').forEach((b) => { b.onclick = () => setLayoutMode(b.dataset.layout); });
-$('customColsInput').onchange = (e) => { const n = Math.max(1, Math.min(8, parseInt(e.target.value, 10) || 3)); e.target.value = n; setLayoutMode(String(n)); };
 
-async function goToPage(n) {
-  n = Math.max(1, Math.min(pagesMeta.length, n));
-  if (n === curPage) return;
-  await saveActiveInk(); curPage = n; getMeta(activeFileKey).page = curPage; saveMapState(); syncLayoutUI(); fitCurrentView();
+$('layoutBar').querySelectorAll('[data-grid]').forEach((b) => {
+  b.onclick = () => { const [c, r] = b.dataset.grid.split('x'); setGridSize(c, r); };
+});
+$('colsInput').onchange = () => setGridSize($('colsInput').value, $('rowsInput').value);
+$('rowsInput').onchange = () => setGridSize($('colsInput').value, $('rowsInput').value);
+
+async function goToSpread(startPage) {
+  const maxStart = Math.max(1, snapStartPage(pagesMeta.length));
+  const next = Math.max(1, Math.min(maxStart, snapStartPage(startPage)));
+  if (next === curPage) return;
+  await saveSpreadInk();
+  // Release old spread canvases to keep memory low
+  for (const p of pagesMeta) if (p.canvas && (p.num < next || p.num >= next + spreadSize())) { p.canvas.width = 0; p.canvas = null; }
+  curPage = next;
+  getMeta(activeFileKey).page = curPage;
+  saveMapState();
+  computeSpreadPositions();
+  await loadSpreadInk();
+  closeUndo();
+  syncLayoutUI();
+  fitCurrentView();
 }
-$('prevPageBtn').onclick = () => goToPage(curPage - 1);
-$('nextPageBtn').onclick = () => goToPage(curPage + 1);
-$('arrangePagesBtn').onclick = () => { arrangeMode = !arrangeMode; $('arrangePagesBtn').classList.toggle('active', arrangeMode); toast(arrangeMode ? 'Drag any page to rearrange' : 'Arrange mode off'); };
-$('resetArrangeBtn').onclick = async () => { getMeta(activeFileKey).customPos = {}; saveMapState(); await setLayoutMode(layoutMode); };
+$('prevPageBtn').onclick = () => goToSpread(curPage - spreadSize());
+$('nextPageBtn').onclick = () => goToSpread(curPage + spreadSize());
+$('arrangePagesBtn').onclick = () => { arrangeMode = !arrangeMode; $('arrangePagesBtn').classList.toggle('active', arrangeMode); toast(arrangeMode ? 'Drag any page in this view' : 'Arrange mode off'); };
+$('resetArrangeBtn').onclick = async () => { getMeta(activeFileKey).customPos = {}; saveMapState(); computeSpreadPositions(); await loadSpreadInk(); syncLayoutUI(); fitCurrentView(); };
 
 /* ==================== LAZY PDF RENDERER ==================== */
-function visiblePageFilter(p) {
-  if (layoutMode === 'single') return p.num === curPage;
-  const tl = screenToWorld(0, 0), br = screenToWorld(window.innerWidth, window.innerHeight), pad = 350 / cam.z;
-  return p.x + p.w >= tl.x - pad && p.x <= br.x + pad && p.y + p.h >= tl.y - pad && p.y <= br.y + pad;
-}
+const visiblePageFilter = (p) => p.num >= curPage && p.num <= spreadEnd();
 let renderQueueTimer = null;
-const scheduleVisiblePdfRender = () => { clearTimeout(renderQueueTimer); renderQueueTimer = setTimeout(renderVisiblePages, 40); };
+const scheduleVisiblePdfRender = () => { clearTimeout(renderQueueTimer); renderQueueTimer = setTimeout(renderVisiblePages, 35); };
 
 async function renderVisiblePages() {
   if (!pdfDoc || !pagesMeta.length) return;
-  const dpr = Math.min(2, window.devicePixelRatio || 1), vis = pagesMeta.filter(visiblePageFilter), visSet = new Set(vis.map((p) => p.num));
-  const cached = pagesMeta.filter((p) => p.canvas);
-  if (cached.length > 14) for (const p of cached) if (!visSet.has(p.num)) { p.canvas.width = 0; p.canvas = null; }
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const vis = activeSpreadPages();
   for (const p of vis) {
     if (p.canvas || p.rendering) continue;
     p.rendering = true;
     try {
       const page = await pdfDoc.getPage(p.num), vp1 = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: Math.min(2.2, (p.w / vp1.width) * dpr * 1.35) });
+      // Crisp scale based on spread density so 3×4 stays fast and sharp
+      const q = spreadSize() > 4 ? 1.05 : 1.4;
+      const vp = page.getViewport({ scale: Math.min(2.2, (p.w / vp1.width) * dpr * q) });
       const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
       const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
       await page.render({ canvasContext: cx, canvas: cv, viewport: vp }).promise;
@@ -929,11 +987,12 @@ async function renderVisiblePages() {
 
 /* ==================== DESK CAMERA & RENDER ==================== */
 function fitCurrentView() {
-  if (!pagesMeta.length) { resetCamera(); return; }
-  const target = layoutMode === 'single' ? [pagesMeta[curPage - 1]] : pagesMeta.slice(0, Math.min(pagesMeta.length, 12));
+  const vis = activeSpreadPages();
+  if (!vis.length) { resetCamera(); return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  target.forEach((p) => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + p.w); y1 = Math.max(y1, p.y + p.h); });
-  const bw = x1 - x0, bh = y1 - y0, z = Math.max(0.25, Math.min(1.5, Math.min((window.innerWidth - 140) / bw, (window.innerHeight - 180) / bh)));
+  vis.forEach((p) => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + p.w); y1 = Math.max(y1, p.y + p.h); });
+  const bw = x1 - x0, bh = y1 - y0;
+  const z = Math.max(0.12, Math.min(1.5, Math.min((window.innerWidth - 130) / bw, (window.innerHeight - 170) / bh)));
   setCamera({ x: window.innerWidth / 2 - (x0 + bw / 2) * z, y: window.innerHeight / 2 - (y0 + bh / 2) * z, z });
 }
 $('fitPageBtn').onclick = fitCurrentView;
@@ -957,22 +1016,19 @@ function renderBoard() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
   ctx.save(); ctx.translate(cam.x, cam.y); ctx.scale(cam.z, cam.z);
 
-  const visPages = pagesMeta.filter(visiblePageFilter);
+  const visPages = activeSpreadPages();
   for (const p of visPages) {
     ctx.save(); ctx.fillStyle = '#fff'; ctx.fillRect(p.x, p.y, p.w, p.h);
     if (imgDoc) ctx.drawImage(imgDoc, p.x, p.y, p.w, p.h);
     else if (p.canvas) ctx.drawImage(p.canvas, p.x, p.y, p.w, p.h);
-    else { ctx.fillStyle = '#8A6A52'; ctx.font = '600 16px Fredoka, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(`Loading page ${p.num}…`, p.x + p.w / 2, p.y + p.h / 2); }
-    ctx.strokeStyle = arrangeMode ? '#3D6BE0' : '#4A2E1E'; ctx.lineWidth = (arrangeMode ? 3 : 2) / cam.z; ctx.strokeRect(p.x, p.y, p.w, p.h);
-    if (layoutMode !== 'single') { ctx.fillStyle = '#4A2E1E'; ctx.font = `600 ${Math.max(12, 13 / cam.z)}px Fredoka, sans-serif`; ctx.textAlign = 'left'; ctx.fillText(`Page ${p.num}`, p.x + 4, p.y - 8 / cam.z); }
+    else { ctx.fillStyle = '#8A6A52'; ctx.font = '600 18px Fredoka, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(`Loading p.${p.num}…`, p.x + p.w / 2, p.y + p.h / 2); }
+    ctx.strokeStyle = arrangeMode ? '#3D6BE0' : '#4A2E1E'; ctx.lineWidth = (arrangeMode ? 3.5 : 2) / cam.z; ctx.strokeRect(p.x, p.y, p.w, p.h);
+    if (spreadSize() > 1) { ctx.fillStyle = '#4A2E1E'; ctx.font = `600 ${Math.max(12, 13 / cam.z)}px Fredoka, sans-serif`; ctx.textAlign = 'left'; ctx.fillText(`Page ${p.num}`, p.x + 4, p.y - 8 / cam.z); }
     ctx.restore();
   }
 
-  const visNums = new Set(visPages.map((p) => p.num));
   for (const o of objects) {
     if (o === editingObj) continue;
-    if (layoutMode === 'single' && (o.page || 1) !== curPage) continue;
-    if (layoutMode !== 'single' && o.page && !visNums.has(o.page)) continue;
     ctx.save();
     if (o.type === 'stroke') {
       if (o.points.length >= 2) {
@@ -1061,12 +1117,12 @@ $('selDup').onclick = () => {
   pushUndo();
   const ids = l.map((s) => { const o = JSON.parse(JSON.stringify(s)); o.id = newId(); moveObjFrom(o, s, 24 / cam.z, 24 / cam.z); objects.push(o); return o.id; });
   clearSel(); if (ids.length === 1) selectedId = ids[0]; else multiSel = ids;
-  markDirtyPages(); renderBoard(); saveActiveInk();
+  markSpreadDirty(); renderBoard(); saveSpreadInk();
 };
 $('selDel').onclick = () => {
   const ids = selObjs().map((o) => o.id); if (!ids.length) return;
   pushUndo(); keepObjects((o) => !ids.includes(o.id)); clearSel();
-  markDirtyPages(); renderBoard(); saveActiveInk();
+  markSpreadDirty(); renderBoard(); saveSpreadInk();
 };
 
 function tryScribbleErase(s) {
@@ -1105,41 +1161,40 @@ function scheduleSnap() {
   pState.timer = setTimeout(() => {
     if (pState && pState.mode === 'stroke' && Date.now() - pState.t >= delay - 60) {
       const sn = trySnap(pState.obj, snapWorld());
-      if (sn) { sn.page = pState.obj.page; const idx = objects.findIndex((o) => o.id === pState.obj.id); if (idx !== -1) objects[idx] = sn; pState.obj = sn; pState.snapped = true; renderBoard(); saveActiveInk(); }
+      if (sn) { sn.page = pState.obj.page; const idx = objects.findIndex((o) => o.id === pState.obj.id); if (idx !== -1) objects[idx] = sn; pState.obj = sn; pState.snapped = true; renderBoard(); saveSpreadInk(); }
     }
   }, delay);
 }
 
-const activePageFilter = (o) => layoutMode !== 'single' || (o.page || 1) === curPage;
 const touchPts = new Map();
 let pinch = null, penSeen = false, lastPenUp = 0, tapGesture = null, deskMouse = { x: -9999, y: -9999 };
-const pageAt = (pt) => pagesMeta.find((p) => visiblePageFilter(p) && pt.x >= p.x && pt.x <= p.x + p.w && pt.y >= p.y && pt.y <= p.y + p.h);
+const pageAt = (pt) => activeSpreadPages().find((p) => pt.x >= p.x && pt.x <= p.x + p.w && pt.y >= p.y && pt.y <= p.y + p.h);
 
 function onBoardDown(e) {
   if (e.button === Number(settings.panButton || 2)) { pState = { mode: 'pan', sx: e.clientX - cam.x, sy: e.clientY - cam.y }; boardCanvas.setPointerCapture(e.pointerId); return; }
   const pt = screenToWorld(e.clientX, e.clientY);
 
-  if (arrangeMode && layoutMode !== 'single') {
+  if (arrangeMode) {
     const p = pageAt(pt);
     if (p) { pState = { mode: 'dragPage', p, sx: pt.x, sy: pt.y, ox: p.x, oy: p.y, attached: objects.filter((o) => o.page === p.num).map((o) => [o, JSON.parse(JSON.stringify(o))]) }; boardCanvas.setPointerCapture(e.pointerId); return; }
   }
   if (spaceHeld || e.button === 1 || tool === 'cursor') {
-    const hitM = tool === 'cursor' && hitTest(pt, (o) => o.type === 'mask' && activePageFilter(o));
-    if (hitM) { hitM.lifted = !hitM.lifted; dirtyPages.add(hitM.page || curPage); renderBoard(); saveActiveInk(); return; }
+    const hitM = tool === 'cursor' && hitTest(pt, (o) => o.type === 'mask');
+    if (hitM) { hitM.lifted = !hitM.lifted; dirtyPages.add(hitM.page || curPage); renderBoard(); saveSpreadInk(); return; }
     pState = { mode: 'pan', sx: e.clientX - cam.x, sy: e.clientY - cam.y }; boardCanvas.setPointerCapture(e.pointerId); return;
   }
   if (tool === 'text') {
     if (textBox.style.display === 'block') { commitText(); return; }
-    pState = { mode: 'textTap', sx: e.clientX, sy: e.clientY, hit: hitTest(pt, (o) => o.type === 'text' && activePageFilter(o)) }; return;
+    pState = { mode: 'textTap', sx: e.clientX, sy: e.clientY, hit: hitTest(pt, (o) => o.type === 'text') }; return;
   }
   if (tool === 'eraser') {
-    pushUndo(); const hit = hitTest(pt, activePageFilter, true);
+    pushUndo(); const hit = hitTest(pt, null, true);
     if (hit) { keepObjects((o) => o.id !== hit.id); dirtyPages.add(hit.page || curPage); renderBoard(); }
     pState = { mode: 'erase' }; boardCanvas.setPointerCapture(e.pointerId); return;
   }
   if (tool === 'mask') {
-    const hitM = hitTest(pt, (o) => o.type === 'mask' && activePageFilter(o));
-    if (hitM) { hitM.lifted = !hitM.lifted; dirtyPages.add(hitM.page || curPage); renderBoard(); saveActiveInk(); return; }
+    const hitM = hitTest(pt, (o) => o.type === 'mask');
+    if (hitM) { hitM.lifted = !hitM.lifted; dirtyPages.add(hitM.page || curPage); renderBoard(); saveSpreadInk(); return; }
     pushUndo();
     const m = { id: newId(), type: 'mask', x: pt.x, y: pt.y, w: 1, h: 1, lifted: false, page: assignPage({ x: pt.x, y: pt.y, w: 1, h: 1 }) };
     objects.push(m); pState = { mode: 'mask', obj: m }; boardCanvas.setPointerCapture(e.pointerId); return;
@@ -1155,10 +1210,9 @@ function onBoardDown(e) {
         }
       }
     }
-    const hit = hitTest(pt, activePageFilter); selectedId = hit ? hit.id : null; multiSel = []; renderBoard();
-    if (hit) pState = { mode: 'move', obj: hit, sx: pt.x, sy: pt.y, ox: hit.x, oy: hit.y, opts: hit.points ? hit.points.map((p) => ({ ...p })) : null };
+    const hit = hitTest(pt); selectedId = hit ? hit.id : null; multiSel = []; renderBoard();
+    if (hit) { pushUndo(); pState = { mode: 'move', obj: hit, sx: pt.x, sy: pt.y, ox: hit.x, oy: hit.y, opts: hit.points ? hit.points.map((p) => ({ ...p })) : null }; }
     else pState = { mode: 'lasso', pts: [pt] };
-    if (hit) pushUndo();
     boardCanvas.setPointerCapture(e.pointerId); return;
   }
 
@@ -1176,7 +1230,7 @@ function onBoardMove(e) {
     const dx = pt.x - pState.sx, dy = pt.y - pState.sy; pState.p.x = pState.ox + dx; pState.p.y = pState.oy + dy;
     pState.attached.forEach(([o, orig]) => moveObjFrom(o, orig, dx, dy)); renderBoard(); return;
   }
-  if (pState.mode === 'erase') { const hit = hitTest(pt, activePageFilter, true); if (hit) { keepObjects((o) => o.id !== hit.id); dirtyPages.add(hit.page || curPage); renderBoard(); } return; }
+  if (pState.mode === 'erase') { const hit = hitTest(pt, null, true); if (hit) { keepObjects((o) => o.id !== hit.id); dirtyPages.add(hit.page || curPage); renderBoard(); } return; }
   if (pState.mode === 'stroke' && !pState.snapped) { pState.obj.points.push(pt); pState.t = Date.now(); clearTimeout(pState.timer); scheduleSnap(); renderBoard(); return; }
   if (pState.mode === 'mask') { pState.obj.w = pt.x - pState.obj.x; pState.obj.h = pt.y - pState.obj.y; renderBoard(); return; }
   if (pState.mode === 'lasso') { const last = pState.pts[pState.pts.length - 1]; if (Math.hypot(pt.x - last.x, pt.y - last.y) > 3 / cam.z) { pState.pts.push(pt); renderBoard(); } return; }
@@ -1209,14 +1263,14 @@ async function onBoardUp() {
     const poly = pState.pts; clearSel();
     if (poly.length >= 4) {
       const inPoly = (p) => { let ins = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) ins = !ins; } return ins; };
-      const got = objects.filter((o) => activePageFilter(o) && (o.points ? o.points.filter(inPoly).length > o.points.length * 0.5 : (() => { const b = getBounds(o); return inPoly({ x: b.x + b.w / 2, y: b.y + b.h / 2 }); })()));
+      const got = objects.filter((o) => (o.points ? o.points.filter(inPoly).length > o.points.length * 0.5 : (() => { const b = getBounds(o); return inPoly({ x: b.x + b.w / 2, y: b.y + b.h / 2 }); })()));
       if (got.length === 1) selectedId = got[0].id; else if (got.length > 1) multiSel = got.map((o) => o.id);
     }
     pState = null; renderBoard(); return;
   }
-  if (pState.mode === 'stroke' && tool === 'pen' && !pState.snapped && tryScribbleErase(pState.obj)) dirtyPages.add(pState.obj.page || curPage);
+  if (pState.mode === 'stroke' && tool === 'pen' && !pState.snapped && tryScribbleErase(pState.obj)) markSpreadDirty();
   else if (pState.obj) dirtyPages.add(pState.obj.page || curPage);
-  pState = null; closeUndo(); renderBoard(); await saveActiveInk();
+  pState = null; closeUndo(); renderBoard(); await saveSpreadInk();
 }
 
 boardCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1304,7 +1358,7 @@ function commitText() {
   textBox.style.display = 'none'; symBar.classList.remove('show'); editingObj = null;
   if (ed) { pushUndo(); if (!val) keepObjects((o) => o !== ed); else ed.text = val; dirtyPages.add(ed.page || curPage); }
   else if (val) { pushUndo(); const pn = assignPage({ x: textTargetWorld.x, y: textTargetWorld.y, w: 40, h: 20 }); objects.push({ id: newId(), type: 'text', page: pn, x: textTargetWorld.x, y: textTargetWorld.y, text: val, fontSize: textFont, color: inkColor }); dirtyPages.add(pn); }
-  closeUndo(); renderBoard(); saveActiveInk();
+  closeUndo(); renderBoard(); saveSpreadInk();
 }
 textBox.addEventListener('input', layoutText);
 textBox.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); } else if (e.key === 'Escape') { textBox.style.display = 'none'; symBar.classList.remove('show'); editingObj = null; renderBoard(); } });
@@ -1351,8 +1405,7 @@ $('gridBtn').onclick = () => {
 const toggleZen = () => document.body.classList.toggle('zen-active');
 $('zenBtn').onclick = toggleZen; $('exitZenBtn').onclick = toggleZen;
 $('clearPageInkBtn').onclick = async () => {
-  pushUndo(); keepObjects((o) => (layoutMode === 'single' ? (o.page || 1) !== curPage : false));
-  dirtyPages.add(curPage); closeUndo(); renderBoard(); await saveActiveInk();
+  pushUndo(); setObjects([]); markSpreadDirty(); closeUndo(); renderBoard(); await saveSpreadInk();
 };
 
 function updateNodeStatusBtn() {
@@ -1368,7 +1421,7 @@ $('nodeStatusBtn').onclick = () => {
 };
 
 $('backToMapBtn').onclick = async () => {
-  await saveActiveInk();
+  await saveSpreadInk();
   deskView.classList.remove('show');
   $('mapScreen').style.display = 'flex';
   renderSidebar();
@@ -1388,8 +1441,8 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
   if (e.code === 'Delete' || e.code === 'Backspace') { $('selDel').click(); return; }
-  if (e.code === 'ArrowLeft' && layoutMode === 'single') goToPage(curPage - 1);
-  if (e.code === 'ArrowRight' && layoutMode === 'single') goToPage(curPage + 1);
+  if (e.code === 'ArrowLeft') goToSpread(curPage - spreadSize());
+  if (e.code === 'ArrowRight') goToSpread(curPage + spreadSize());
   const map = { KeyP: 'pen', KeyH: 'highlighter', KeyE: 'eraser', KeyV: 'select', Digit1: 'cursor', KeyM: 'mask', KeyT: 'text' };
   if (map[e.code]) setTool(map[e.code]);
   if (e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey) toggleZen();
